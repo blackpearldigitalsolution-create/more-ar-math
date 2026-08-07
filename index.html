@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>AR Math Game - Offline PWA</title>
+  
+  <!-- PWA Meta Tags -->
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="AR Math">
+  <meta name="description" content="Offline-ready AR Math Game powered by MediaPipe and Web APIs">
+
+  <!-- Inline Web App Manifest (Data URI) -->
+  <link rel="manifest" href="data:application/manifest+json,%7B%22name%22%3A%22AR%20Math%20Game%20PWA%22%2C%22short_name%22%3A%22AR%20Math%22%2C%22start_url%22%3A%22.%22%2C%22display%22%3A%22standalone%22%2C%22background_color%22%3A%22%230f172a%22%2C%22theme_color%22%3A%22%230f172a%22%2C%22icons%22%3A%5B%7B%22src%22%3A%22data%3Aimage%2Fsvg%2Bxml%3Butf8%2C%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20viewBox%3D'0%200%20512%20512'%3E%3Crect%20width%3D'512'%20height%3D'512'%20rx%3D'100'%20fill%3D'%230f172a'%2F%3E%3Ctext%20x%3D'50%25'%20y%3D'55%25'%20font-size%3D'240'%20text-anchor%3D'middle'%20dominant-baseline%3D'middle'%20fill%3D'%2338bdf8'%3E%F0%9F%A7%AE%3C%2Ftext%3E%3C%2Fsvg%3E%22%2C%22sizes%22%3A%22512x512%22%2C%22type%22%3A%22image%2Fsvg%2Bxml%32%7D%5D%7D">
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- MediaPipe CDNs -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+  <style>
+    body {
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      overflow: hidden;
+    }
+    .mirror {
+      transform: scaleX(-1);
+    }
+    .glass-panel {
+      background: rgba(15, 23, 42, 0.75);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+    }
+    .floating-card {
+      transition: transform 0.15s ease-out, box-shadow 0.15s ease-out;
+    }
+    .floating-card:active, .floating-card.active-hover, .hand-hover {
+      transform: scale(1.08);
+      box-shadow: 0 0 25px rgba(56, 189, 248, 0.6);
+    }
+    .hand-hover {
+      border-color: rgba(56, 189, 248, 0.95) !important;
+    }
+  </style>
+</head>
+<body class="bg-slate-900 text-white font-sans antialiased h-screen w-screen overflow-hidden">
+
+  <!-- Video Stream & AR Canvas Overlay -->
+  <div class="relative w-full h-full flex items-center justify-center">
+    <video id="webcam" class="absolute inset-0 w-full h-full object-cover mirror" playsinline muted></video>
+    <canvas id="arCanvas" class="absolute inset-0 w-full h-full pointer-events-none"></canvas>
+
+    <!-- Top Navigation & PWA Install Banner -->
+    <header class="absolute top-4 left-4 right-4 flex flex-col md:flex-row items-center justify-between gap-3 z-20 pointer-events-auto">
+      <div class="glass-panel px-6 py-3 rounded-2xl flex items-center gap-6 shadow-xl w-full md:w-auto justify-between">
+        <div>
+          <span class="text-xs uppercase text-slate-400 font-bold block">Stage</span>
+          <span id="stageDisplay" class="text-2xl font-black text-cyan-400">1</span>
+        </div>
+        <div class="h-8 w-px bg-slate-700"></div>
+        <div>
+          <span class="text-xs uppercase text-slate-400 font-bold block">Target</span>
+          <span id="targetDisplay" class="text-2xl font-black text-amber-400">15</span>
+        </div>
+        <div class="h-8 w-px bg-slate-700"></div>
+        <div>
+          <span class="text-xs uppercase text-slate-400 font-bold block">Score</span>
+          <span id="scoreDisplay" class="text-2xl font-black text-emerald-400">100</span>
+        </div>
+      </div>
+
+      <!-- Mode & Offline Status Controls -->
+      <div class="flex items-center gap-2">
+        <div id="handStatus" class="glass-panel px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-300 hidden md:flex items-center gap-1.5">
+          <span>✋</span><span>Hand tracking waiting</span>
+        </div>
+        <button id="pwaInstallBtn" class="hidden glass-panel px-4 py-2 rounded-xl text-sm font-semibold text-sky-400 border border-sky-500/50 hover:bg-sky-500/20 transition flex items-center gap-2">
+          <span>📲</span> Install App
+        </button>
+        <div id="offlineBadge" class="glass-panel px-3 py-1.5 rounded-xl text-xs font-semibold text-emerald-400 flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span>Ready Offline</span>
+        </div>
+        <div id="cameraStatus" class="glass-panel px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+          <span class="w-2 h-2 rounded-full bg-slate-400"></span>
+          <span>AR Camera Off</span>
+        </div>
+        <button id="toggleCamBtn" class="glass-panel px-4 py-2 rounded-xl text-sm font-semibold text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/20 transition">
+          ▶ Start AR
+        </button>
+        <button id="openStandaloneBtn" class="hidden glass-panel px-4 py-2 rounded-xl text-sm font-semibold text-amber-300 border border-amber-500/40 hover:bg-amber-500/20 transition">
+          ↗ Open AR Separately
+        </button>
+      </div>
+    </header>
+
+    <!-- Gameplay Area: Floating Cards -->
+    <main id="cardContainer" class="absolute inset-0 flex items-center justify-center gap-6 p-8 pointer-events-auto z-10">
+      <!-- Dynamic Floating Cards populate here -->
+    </main>
+
+    <!-- Non-blocking game feedback so hand-only play can continue -->
+    <div id="feedbackToast" class="absolute top-28 left-1/2 -translate-x-1/2 glass-panel px-6 py-3 rounded-2xl text-lg font-bold shadow-xl z-30 pointer-events-none opacity-0 transition-opacity duration-200"></div>
+
+    <!-- Bottom Equation Workspace -->
+    <footer class="absolute bottom-6 left-1/2 -translate-x-1/2 glass-panel px-8 py-4 rounded-2xl flex items-center gap-4 shadow-2xl z-20 pointer-events-auto">
+      <div id="workspace" class="flex items-center gap-3">
+        <!-- Drop slots populated dynamically -->
+      </div>
+      <button id="clearBtn" class="ml-4 px-4 py-2 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30 text-sm font-bold transition">
+        Reset
+      </button>
+    </footer>
+  </div>
+
+  <!-- PWA & Service Worker Logic -->
+  <script>
+    // Register Inline Service Worker via Blob URL
+    const swCode = `
+      const CACHE_NAME = 'ar-math-pwa-v2-camera-fix';
+      const ASSETS = [
+        './',
+        'https://cdn.tailwindcss.com',
+        'https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js',
+        'https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js'
+      ];
+
+      self.addEventListener('install', (e) => {
+        e.waitUntil(
+          caches.open(CACHE_NAME).then((cache) => {
+            return cache.addAll(ASSETS).catch((err) => console.log('Asset cache warning:', err));
+          })
+        );
+        self.skipWaiting();
+      });
+
+      self.addEventListener('activate', (e) => {
+        e.waitUntil(
+          caches.keys().then((keys) => {
+            return Promise.all(
+              keys.map((key) => {
+                if (key !== CACHE_NAME) return caches.delete(key);
+              })
+            );
+          }).then(() => self.clients.claim())
+        );
+      });
+
+      self.addEventListener('fetch', (e) => {
+        e.respondWith(
+          caches.match(e.request).then((cachedResponse) => {
+            if (cachedResponse) return cachedResponse;
+            return fetch(e.request).then((networkResponse) => {
+              if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+                const responseToCache = networkResponse.clone();
+                caches.open(CACHE_NAME).then((cache) => cache.put(e.request, responseToCache));
+              }
+              return networkResponse;
+            }).catch(() => cachedResponse);
+          })
+        );
+      });
+    `;
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        const blob = new Blob([swCode], { type: 'application/javascript' });
+        const swUrl = URL.createObjectURL(blob);
+        
+        navigator.serviceWorker.register(swUrl)
+          .then(() => console.log('[PWA] Inline Service Worker Registered Successfully'))
+          .catch((err) => console.log('[PWA] Service Worker Fallback Notice:', err));
+      });
+    }
+
+    // PWA Install Prompt Capture
+    let deferredPrompt;
+    const installBtn = document.getElementById('pwaInstallBtn');
+
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      installBtn.classList.remove('hidden');
+    });
+
+    installBtn.addEventListener('click', async () => {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      const { outcome } = await deferredPrompt.userChoice;
+      if (outcome === 'accepted') {
+        installBtn.classList.add('hidden');
+      }
+      deferredPrompt = null;
+    });
+
+    // Check Online/Offline status
+    window.addEventListener('online', updateOnlineStatus);
+    window.addEventListener('offline', updateOnlineStatus);
+
+    function updateOnlineStatus() {
+      const badge = document.getElementById('offlineBadge');
+      if (navigator.onLine) {
+        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span><span>Online / Cached</span>';
+        badge.className = 'glass-panel px-3 py-1.5 rounded-xl text-xs font-semibold text-emerald-400 flex items-center gap-1.5';
+      } else {
+        badge.innerHTML = '<span class="w-2 h-2 rounded-full bg-amber-400"></span><span>Offline Mode</span>';
+        badge.className = 'glass-panel px-3 py-1.5 rounded-xl text-xs font-semibold text-amber-400 flex items-center gap-1.5';
+      }
+    }
+    updateOnlineStatus();
+  </script>
+
+  <!-- Main Game & Camera Logic -->
+  <script>
+    const videoElement = document.getElementById('webcam');
+    const canvasElement = document.getElementById('arCanvas');
+    const canvasCtx = canvasElement.getContext('2d');
+    const cardContainer = document.getElementById('cardContainer');
+    const workspace = document.getElementById('workspace');
+    const toggleCamBtn = document.getElementById('toggleCamBtn');
+    const cameraStatus = document.getElementById('cameraStatus');
+    const handStatus = document.getElementById('handStatus');
+    const openStandaloneBtn = document.getElementById('openStandaloneBtn');
+
+    let currentStage = 1;
+    let score = 100;
+    let selectedCards = [];
+    let cameraActive = false;
+    let cameraStarting = false;
+
+    // Hand-pointer state. We mirror only the screen X coordinate because the
+    // webcam preview is mirrored; the AR canvas itself is intentionally not.
+    let smoothedPointerX = null;
+    let smoothedPointerY = null;
+    let pinchDown = false;
+    let hoveredHandTarget = null;
+    let lastHandClickAt = 0;
+    const POINTER_SMOOTHING = 0.42;
+    const PINCH_START_RATIO = 0.36;
+    const PINCH_RELEASE_RATIO = 0.55;
+    const HAND_CLICK_COOLDOWN_MS = 350;
+
+    function setCameraStatus(state, message) {
+      const styles = {
+        off: ['bg-slate-400', 'text-slate-300'],
+        starting: ['bg-amber-400', 'text-amber-300'],
+        active: ['bg-emerald-400', 'text-emerald-300'],
+        error: ['bg-rose-400', 'text-rose-300']
+      };
+      const [dotClass, textClass] = styles[state] || styles.off;
+      cameraStatus.className = `glass-panel px-3 py-1.5 rounded-xl text-xs font-semibold ${textClass} flex items-center gap-1.5`;
+      cameraStatus.innerHTML = `<span class="w-2 h-2 rounded-full ${dotClass}${state === 'active' ? ' animate-pulse' : ''}"></span><span>${message}</span>`;
+    }
+
+    function setHandStatus(detected) {
+      if (detected) {
+        handStatus.className = 'glass-panel px-3 py-1.5 rounded-xl text-xs font-semibold text-emerald-300 hidden md:flex items-center gap-1.5';
+        handStatus.innerHTML = '<span>🟢</span><span>Hand Detected · 🤏 Pinch to select</span>';
+      } else {
+        handStatus.className = 'glass-panel px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-300 hidden md:flex items-center gap-1.5';
+        handStatus.innerHTML = `<span>✋</span><span>${cameraActive ? 'Show one hand to the camera' : 'Hand tracking waiting'}</span>`;
+      }
+    }
+
+    function runningInsideFrame() {
+      try {
+        return window.self !== window.top;
+      } catch (_) {
+        return true;
+      }
+    }
+
+    function cameraAllowedByEmbed() {
+      const policy = document.permissionsPolicy || document.featurePolicy;
+      if (!policy || typeof policy.allowsFeature !== 'function') return true;
+      try {
+        return policy.allowsFeature('camera');
+      } catch (_) {
+        return true;
+      }
+    }
+
+    function cameraErrorMessage(error) {
+      if (!window.isSecureContext) {
+        return 'Camera needs HTTPS (or localhost).';
+      }
+      if (runningInsideFrame() && !cameraAllowedByEmbed()) {
+        return 'Camera blocked by website embed permissions.';
+      }
+      if (error && (error.name === 'NotAllowedError' || error.name === 'SecurityError')) {
+        return runningInsideFrame()
+          ? 'Camera blocked in this embed. Allow camera or open AR separately.'
+          : 'Camera permission blocked. Allow Camera in browser site settings.';
+      }
+      if (error && error.name === 'NotFoundError') return 'No camera was found on this device.';
+      if (error && (error.name === 'NotReadableError' || error.name === 'AbortError')) {
+        return 'Camera is busy. Close other camera apps and try again.';
+      }
+      return 'Could not start camera. Check permission and try again.';
+    }
+
+    let currentQuestion = null;
+    let lastQuestionKey = '';
+    let roundLocked = false;
+    let feedbackTimer = null;
+
+    function randomInt(min, max) {
+      return Math.floor(Math.random() * (max - min + 1)) + min;
+    }
+
+    function shuffle(values) {
+      const result = [...values];
+      for (let i = result.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [result[i], result[j]] = [result[j], result[i]];
+      }
+      return result;
+    }
+
+    function buildRandomQuestion() {
+      const operators = ['+', '-', '*'];
+      let operator;
+      let left;
+      let right;
+      let target;
+      let key;
+      let attempts = 0;
+
+      // Avoid immediately repeating the previous equation while keeping every
+      // round genuinely random, including the very first one.
+      do {
+        operator = operators[randomInt(0, operators.length - 1)];
+
+        if (operator === '+') {
+          left = randomInt(2, 20);
+          right = randomInt(2, 20);
+          target = left + right;
+        } else if (operator === '-') {
+          left = randomInt(5, 30);
+          right = randomInt(1, left - 1);
+          target = left - right;
+        } else {
+          left = randomInt(2, 10);
+          right = randomInt(2, 10);
+          target = left * right;
+        }
+
+        key = `${left}${operator}${right}`;
+        attempts++;
+      } while (key === lastQuestionKey && attempts < 12);
+
+      lastQuestionKey = key;
+
+      let distractorNumber = randomInt(1, 30);
+      while (distractorNumber === left || distractorNumber === right) {
+        distractorNumber = randomInt(1, 30);
+      }
+
+      const distractorOperators = operators.filter((op) => op !== operator);
+      const distractorOperator = distractorOperators[randomInt(0, distractorOperators.length - 1)];
+
+      return {
+        target,
+        cards: shuffle([
+          String(left),
+          operator,
+          String(right),
+          String(distractorNumber),
+          distractorOperator
+        ]),
+        requiredSlots: 3
+      };
+    }
+
+    function showFeedback(message, isCorrect) {
+      const toast = document.getElementById('feedbackToast');
+      clearTimeout(feedbackTimer);
+      toast.innerText = message;
+      toast.classList.remove('text-emerald-300', 'border-emerald-400', 'text-rose-300', 'border-rose-400', 'opacity-0');
+      toast.classList.add(isCorrect ? 'text-emerald-300' : 'text-rose-300');
+      toast.classList.add(isCorrect ? 'border-emerald-400' : 'border-rose-400');
+      toast.classList.add('opacity-100');
+      feedbackTimer = setTimeout(() => toast.classList.add('opacity-0'), 850);
+    }
+
+    function initStage(stageIdx, makeNewQuestion = false) {
+      if (!currentQuestion || makeNewQuestion) {
+        currentQuestion = buildRandomQuestion();
+      }
+      const stage = currentQuestion;
+      roundLocked = false;
+      document.getElementById('stageDisplay').innerText = stageIdx;
+      document.getElementById('targetDisplay').innerText = stage.target;
+      document.getElementById('scoreDisplay').innerText = score;
+
+      // Render Cards
+      cardContainer.innerHTML = '';
+      stage.cards.forEach((val, idx) => {
+        const btn = document.createElement('button');
+        btn.className = 'floating-card glass-panel w-20 h-24 rounded-2xl text-3xl font-bold flex items-center justify-center hover:border-cyan-400 transition cursor-pointer';
+        btn.innerText = val;
+        btn.dataset.value = val;
+        btn.onclick = () => selectCard(val, btn);
+        cardContainer.appendChild(btn);
+      });
+
+      // Render Workspace Slots
+      workspace.innerHTML = '';
+      for (let i = 0; i < stage.requiredSlots; i++) {
+        const slot = document.createElement('div');
+        slot.className = 'w-16 h-20 border-2 border-dashed border-slate-600 rounded-xl flex items-center justify-center text-2xl font-bold text-cyan-300';
+        slot.innerText = selectedCards[i] || '?';
+        workspace.appendChild(slot);
+      }
+    }
+
+    function selectCard(val, element) {
+      const stage = currentQuestion;
+      if (roundLocked) return;
+      if (selectedCards.length < stage.requiredSlots) {
+        selectedCards.push(val);
+        element.style.opacity = '0.3';
+        element.style.pointerEvents = 'none';
+        updateWorkspace();
+      }
+    }
+
+    function updateWorkspace() {
+      const stage = currentQuestion;
+      const slots = workspace.children;
+      for (let i = 0; i < stage.requiredSlots; i++) {
+        slots[i].innerText = selectedCards[i] || '?';
+        slots[i].className = selectedCards[i] 
+          ? 'w-16 h-20 border-2 border-cyan-400 bg-cyan-500/20 rounded-xl flex items-center justify-center text-2xl font-bold text-cyan-300'
+          : 'w-16 h-20 border-2 border-dashed border-slate-600 rounded-xl flex items-center justify-center text-2xl font-bold text-slate-500';
+      }
+
+      if (selectedCards.length === stage.requiredSlots) {
+        evaluateEquation();
+      }
+    }
+
+    function evaluateEquation() {
+      try {
+        const expr = selectedCards.join('');
+        const res = eval(expr.replace('*', '*'));
+        const stage = currentQuestion;
+
+        if (res === stage.target) {
+          roundLocked = true;
+          score += 50;
+          currentStage++;
+          document.getElementById('scoreDisplay').innerText = score;
+          showFeedback('🎉 Correct! Next random question…', true);
+          setTimeout(() => {
+            selectedCards = [];
+            initStage(currentStage, true);
+          }, 650);
+        } else {
+          roundLocked = true;
+          showFeedback('❌ Incorrect. Try this question again!', false);
+          setTimeout(() => {
+            selectedCards = [];
+            initStage(currentStage, false);
+          }, 650);
+        }
+      } catch (e) {
+        roundLocked = true;
+        showFeedback('⚠️ Put the cards in number · operator · number order.', false);
+        setTimeout(() => {
+          selectedCards = [];
+          initStage(currentStage, false);
+        }, 650);
+      }
+    }
+
+    function resetStage() {
+      roundLocked = false;
+      selectedCards = [];
+      initStage(currentStage, false);
+    }
+
+    document.getElementById('clearBtn').onclick = resetStage;
+
+    // MediaPipe Hands Initialization
+    function landmarkDistance(a, b) {
+      return Math.hypot(a.x - b.x, a.y - b.y, (a.z || 0) - (b.z || 0));
+    }
+
+    function prepareARCanvas() {
+      const rect = canvasElement.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const width = Math.max(1, Math.round(rect.width * dpr));
+      const height = Math.max(1, Math.round(rect.height * dpr));
+
+      if (canvasElement.width !== width || canvasElement.height !== height) {
+        canvasElement.width = width;
+        canvasElement.height = height;
+      }
+
+      canvasCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      canvasCtx.clearRect(0, 0, rect.width, rect.height);
+      return rect;
+    }
+
+    function landmarkToScreen(landmark, rect) {
+      const videoWidth = videoElement.videoWidth || rect.width;
+      const videoHeight = videoElement.videoHeight || rect.height;
+
+      // Match the webcam's object-cover crop exactly. MediaPipe landmarks are
+      // in the raw (unmirrored) video coordinate system.
+      const coverScale = Math.max(rect.width / videoWidth, rect.height / videoHeight);
+      const renderedWidth = videoWidth * coverScale;
+      const renderedHeight = videoHeight * coverScale;
+      const cropX = (renderedWidth - rect.width) / 2;
+      const cropY = (renderedHeight - rect.height) / 2;
+
+      const unmirroredLocalX = landmark.x * renderedWidth - cropX;
+      const localX = rect.width - unmirroredLocalX;
+      const localY = landmark.y * renderedHeight - cropY;
+
+      return {
+        x: rect.left + localX,
+        y: rect.top + localY
+      };
+    }
+
+    function setHandHover(nextTarget) {
+      if (hoveredHandTarget === nextTarget) return;
+      if (hoveredHandTarget) hoveredHandTarget.classList.remove('hand-hover');
+      hoveredHandTarget = nextTarget;
+      if (hoveredHandTarget) hoveredHandTarget.classList.add('hand-hover');
+    }
+
+    function getHandTargetAt(x, y) {
+      const hit = document.elementFromPoint(x, y);
+      if (!hit) return null;
+
+      const target = hit.closest('.floating-card, #clearBtn');
+      if (!target || target.disabled) return null;
+      if (getComputedStyle(target).pointerEvents === 'none') return null;
+      return target;
+    }
+
+    function resetHandPointer() {
+      setHandHover(null);
+      pinchDown = false;
+      smoothedPointerX = null;
+      smoothedPointerY = null;
+    }
+
+    function drawHandCursor(localX, localY, isPinched, hasTarget) {
+      canvasCtx.save();
+      canvasCtx.beginPath();
+      canvasCtx.arc(localX, localY, isPinched ? 15 : 12, 0, 2 * Math.PI);
+      canvasCtx.fillStyle = isPinched ? 'rgba(52, 211, 153, 0.92)' : 'rgba(56, 189, 248, 0.88)';
+      canvasCtx.shadowColor = isPinched ? '#34d399' : '#38bdf8';
+      canvasCtx.shadowBlur = 18;
+      canvasCtx.fill();
+
+      canvasCtx.beginPath();
+      canvasCtx.arc(localX, localY, hasTarget ? 25 : 20, 0, 2 * Math.PI);
+      canvasCtx.strokeStyle = isPinched
+        ? 'rgba(167, 243, 208, 0.95)'
+        : hasTarget ? 'rgba(125, 211, 252, 0.95)' : 'rgba(255, 255, 255, 0.55)';
+      canvasCtx.lineWidth = hasTarget ? 4 : 2;
+      canvasCtx.stroke();
+      canvasCtx.restore();
+    }
+
+    function onResults(results) {
+      const canvasRect = prepareARCanvas();
+
+      if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        setHandStatus(true);
+        const landmarks = results.multiHandLandmarks[0];
+        const indexTip = landmarks[8];
+        const thumbTip = landmarks[4];
+
+        const rawPointer = landmarkToScreen(indexTip, canvasRect);
+        if (smoothedPointerX === null || smoothedPointerY === null) {
+          smoothedPointerX = rawPointer.x;
+          smoothedPointerY = rawPointer.y;
+        } else {
+          smoothedPointerX += (rawPointer.x - smoothedPointerX) * POINTER_SMOOTHING;
+          smoothedPointerY += (rawPointer.y - smoothedPointerY) * POINTER_SMOOTHING;
+        }
+
+        // Normalize the pinch by palm width so the gesture works reliably at
+        // different distances from the camera. Hysteresis prevents chatter.
+        const palmWidth = Math.max(landmarkDistance(landmarks[5], landmarks[17]), 0.04);
+        const pinchRatio = landmarkDistance(indexTip, thumbTip) / palmWidth;
+        const isPinched = pinchDown
+          ? pinchRatio < PINCH_RELEASE_RATIO
+          : pinchRatio < PINCH_START_RATIO;
+
+        const handTarget = getHandTargetAt(smoothedPointerX, smoothedPointerY);
+        setHandHover(handTarget);
+
+        const now = performance.now();
+        if (isPinched && !pinchDown && handTarget && now - lastHandClickAt > HAND_CLICK_COOLDOWN_MS) {
+          lastHandClickAt = now;
+          handTarget.click();
+        }
+        pinchDown = isPinched;
+
+        drawHandCursor(
+          smoothedPointerX - canvasRect.left,
+          smoothedPointerY - canvasRect.top,
+          isPinched,
+          Boolean(handTarget)
+        );
+      } else {
+        setHandStatus(false);
+        resetHandPointer();
+      }
+    }
+
+    const hands = new Hands({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+    });
+    hands.setOptions({
+      maxNumHands: 1,
+      modelComplexity: 1,
+      minDetectionConfidence: 0.65,
+      minTrackingConfidence: 0.6
+    });
+    hands.onResults(onResults);
+
+    // Camera feed. It starts only from an explicit user click so browser camera
+    // permission is requested in a user gesture and can be retried after denial.
+    const camera = new Camera(videoElement, {
+      onFrame: async () => {
+        if (!cameraActive) return;
+        try {
+          await hands.send({ image: videoElement });
+        } catch (err) {
+          console.warn('Hand tracking frame failed:', err);
+        }
+      },
+      width: 1280,
+      height: 720
+    });
+
+    async function startCamera() {
+      if (cameraActive || cameraStarting) return;
+
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setCameraStatus('error', window.isSecureContext ? 'Camera API unavailable in this browser.' : 'Camera needs HTTPS (or localhost).');
+        if (runningInsideFrame()) openStandaloneBtn.classList.remove('hidden');
+        return;
+      }
+
+      if (runningInsideFrame() && !cameraAllowedByEmbed()) {
+        setCameraStatus('error', 'Camera blocked by website embed permissions.');
+        openStandaloneBtn.classList.remove('hidden');
+        toggleCamBtn.innerText = '↻ Retry AR';
+        return;
+      }
+
+      cameraStarting = true;
+      toggleCamBtn.disabled = true;
+      toggleCamBtn.innerText = '⌛ Starting AR…';
+      setCameraStatus('starting', 'Requesting camera permission…');
+
+      try {
+        await camera.start();
+        cameraActive = true;
+        videoElement.style.display = 'block';
+        toggleCamBtn.innerText = '⏹ Stop AR';
+        setCameraStatus('active', 'AR Camera Active');
+        setHandStatus(false);
+        openStandaloneBtn.classList.add('hidden');
+      } catch (err) {
+        cameraActive = false;
+        videoElement.style.display = 'none';
+        toggleCamBtn.innerText = '↻ Retry AR';
+        setCameraStatus('error', cameraErrorMessage(err));
+        if (runningInsideFrame()) openStandaloneBtn.classList.remove('hidden');
+        console.warn('Camera start failed:', err);
+      } finally {
+        cameraStarting = false;
+        toggleCamBtn.disabled = false;
+      }
+    }
+
+    function stopCamera() {
+      cameraActive = false;
+      try {
+        camera.stop();
+      } catch (err) {
+        console.warn('Camera stop notice:', err);
+      }
+      videoElement.style.display = 'none';
+      toggleCamBtn.innerText = '▶ Start AR';
+      setCameraStatus('off', 'AR Camera Off');
+      setHandStatus(false);
+      prepareARCanvas();
+      resetHandPointer();
+    }
+
+    toggleCamBtn.onclick = async () => {
+      if (cameraActive) {
+        stopCamera();
+      } else {
+        await startCamera();
+      }
+    };
+
+    openStandaloneBtn.onclick = () => {
+      const standalone = window.open(window.location.href, '_blank');
+      if (standalone) standalone.opener = null;
+      if (!standalone) {
+        setCameraStatus('error', 'Pop-up blocked. Open this AR page in a new tab.');
+      }
+    };
+
+    // Do not request camera permission automatically. Mouse/touch remain usable
+    // until the user explicitly presses Start AR.
+    videoElement.style.display = 'none';
+    setCameraStatus('off', 'AR Camera Off');
+    setHandStatus(false);
+
+    // Start Game
+    initStage(1, true);
+  </script>
+</body>
+</html>
